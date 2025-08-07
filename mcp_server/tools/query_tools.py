@@ -194,10 +194,8 @@ class QueryTools:
                 for i, comment in enumerate(comments[:5], 1):  # Show max 5 recent comments
                     author = comment.get("author", "Unknown")
                     created = comment.get("created", "")
-                    body = comment.get("body", "")[:200]  # Truncate long comments
+                    body = comment.get("body", "")  # Show full comment body
                     text += f"\n\n{i}. **{author}** ({created}):\n{body}"
-                    if len(comment.get("body", "")) > 200:
-                        text += "..."
                 
                 if len(comments) > 5:
                     text += f"\n\n*... and {len(comments) - 5} more comments*"
@@ -312,7 +310,7 @@ class QueryTools:
         self,
         query: str,
         fields: Optional[List[str]] = None,
-        limit: Optional[int] = None
+        limit: Optional[str] = None
     ) -> List[types.TextContent]:
         """
         Search for issues using text search across summaries and descriptions.
@@ -342,31 +340,39 @@ class QueryTools:
                     text="**Error:** Search query is required. Please provide keywords or phrases to search for."
                 )]
             
-            # Normalize limit for search (smaller default)
-            normalized_limit = validate_limit(limit, default=25, maximum=100)
+            # Convert and normalize limit
+            limit_int = None
+            if limit is not None:
+                try:
+                    limit_int = int(limit)
+                except (ValueError, TypeError):
+                    return [types.TextContent(
+                        type="text",
+                        text="**Error:** limit must be a valid number."
+                    )]
+            
+            normalized_limit = validate_limit(limit_int, default=25, maximum=100)
             
             logger.info(f"Searching issues for: '{query}' with limit {normalized_limit}")
             
-            # For now, we'll use the regular query_issues with a text filter
-            # In a real implementation, this would use a dedicated search endpoint
-            response = await client.query_issues(limit=normalized_limit)
+            # Use database-level search endpoint
+            response = await client.search_issues(
+                query=query,
+                fields=fields,
+                limit=normalized_limit
+            )
             
-            all_issues = response.get("issues", [])
+            # Extract issues from response
+            issues = response.get("issues", [])
+            total_count = response.get("total_count", len(issues))
             
-            # Simple text search across issue summaries
-            query_lower = query.lower()
-            matching_issues = []
-            
-            for issue in all_issues:
-                summary = issue.get("summary", "").lower()
-                if query_lower in summary:
-                    matching_issues.append(issue)
-            
-            if not matching_issues:
+            if not issues:
                 text = f"**No issues found** containing '{query}'\n\n*Try different keywords or check spelling.*"
             else:
-                text = format_issues_list(matching_issues, f"Search Results for '{query}'")
-                text += f"\n\n*Found {len(matching_issues)} issues containing '{query}'*"
+                text = format_issues_list(issues, f"Search Results for '{query}'")
+                text += f"\n\n*Found {len(issues)} issues containing '{query}'*"
+                if total_count > len(issues):
+                    text += f" (showing {len(issues)} of {total_count})"
             
             return [types.TextContent(type="text", text=text)]
             

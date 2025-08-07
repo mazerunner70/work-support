@@ -177,7 +177,7 @@ class DescendantService:
             issue_data["comments"] = [
                 {
                     "id": comment.id,
-                    "body": comment.body,
+                    "body": self._parse_adf_content(comment.body),
                     "created_at": comment.created_at.isoformat(),
                     "updated_at": comment.updated_at.isoformat() if comment.updated_at else None,
                     "jira_comment_id": comment.jira_comment_id
@@ -240,6 +240,76 @@ class DescendantService:
             max_depth = max(max_depth, depth)
         
         return max_depth
+
+    def _parse_adf_content(self, body: str) -> str:
+        """Parse Atlassian Document Format (ADF) content into readable text."""
+        try:
+            # Check if the body looks like a dictionary (JSON or Python dict format)
+            if body.startswith('{') and body.endswith('}'):
+                import json
+                import ast
+                
+                # Try JSON first
+                try:
+                    adf_data = json.loads(body)
+                except json.JSONDecodeError:
+                    # If JSON fails, try Python dict format (with single quotes)
+                    try:
+                        adf_data = ast.literal_eval(body)
+                    except (ValueError, SyntaxError):
+                        # If both fail, return as-is
+                        return body
+                
+                # Handle the ADF structure
+                if isinstance(adf_data, dict) and adf_data.get("type") == "doc" and "content" in adf_data:
+                    return self._extract_text_from_adf_content(adf_data["content"])
+            
+            # If not a dictionary or not ADF format, return as-is
+            return body
+            
+        except Exception as e:
+            # If parsing fails, return original body
+            return body
+    
+    def _extract_text_from_adf_content(self, content_list: List[Dict[str, Any]]) -> str:
+        """Recursively extract text from ADF content structure."""
+        text_parts = []
+        
+        for item in content_list:
+            if not isinstance(item, dict):
+                continue
+                
+            content_type = item.get("type", "")
+            
+            if content_type == "bulletList":
+                # Handle bullet lists
+                if "content" in item:
+                    for list_item in item["content"]:
+                        if list_item.get("type") == "listItem" and "content" in list_item:
+                            item_text = self._extract_text_from_adf_content(list_item["content"])
+                            if item_text:
+                                text_parts.append(f"* {item_text}")
+            
+            elif content_type == "paragraph":
+                # Handle paragraphs
+                if "content" in item:
+                    paragraph_text = self._extract_text_from_adf_content(item["content"])
+                    if paragraph_text:
+                        text_parts.append(paragraph_text)
+            
+            elif content_type == "text":
+                # Extract actual text content
+                text_content = item.get("text", "")
+                if text_content:
+                    text_parts.append(text_content)
+            
+            elif "content" in item:
+                # Recursively process nested content
+                nested_text = self._extract_text_from_adf_content(item["content"])
+                if nested_text:
+                    text_parts.append(nested_text)
+        
+        return " ".join(text_parts).strip()
 
 
 # Global instance
