@@ -365,6 +365,92 @@ async def mcp_trigger_harvest(
         ) 
 
 
+@mcp_router.get("/issues/search")
+async def mcp_search_issues(
+    db: Session = Depends(get_db),
+    query: str = Query(..., description="Search query text"),
+    fields: Optional[str] = Query(None, description="Comma-separated fields to search (summary,description,comments)"),
+    limit: int = Query(25, ge=1, le=500, description="Maximum number of results")
+):
+    """
+    Search issues using full-text search across summaries, descriptions, and comments.
+    
+    Performs database-level search for efficient querying of large datasets.
+    Returns issues matching the search criteria.
+    """
+    try:
+        from sqlalchemy import or_, func
+        from sqlalchemy.orm import joinedload
+        
+        # Parse fields parameter
+        search_fields = []
+        if fields:
+            field_list = [f.strip().lower() for f in fields.split(",")]
+            valid_fields = ["summary", "description", "comments"]
+            search_fields = [f for f in field_list if f in valid_fields]
+        
+        # Default to all fields if none specified
+        if not search_fields:
+            search_fields = ["summary", "description", "comments"]
+        
+        # Build search conditions
+        search_conditions = []
+        query_lower = query.lower()
+        
+        if "summary" in search_fields:
+            search_conditions.append(func.lower(Issue.summary).contains(query_lower))
+        
+        if "description" in search_fields:
+            # Note: description field might not exist in current schema
+            # This is a placeholder for when description field is added
+            pass
+        
+        if "comments" in search_fields:
+            # Search in comments requires joining with Comment table
+            from app.models.database import Comment
+            search_conditions.append(
+                func.lower(Comment.body).contains(query_lower)
+            )
+        
+        if not search_conditions:
+            # Fallback to summary search if no valid conditions
+            search_conditions.append(func.lower(Issue.summary).contains(query_lower))
+        
+        # Build the query
+        base_query = db.query(Issue).distinct()
+        
+        # Add comment join if searching comments
+        if "comments" in search_fields:
+            from app.models.database import Comment
+            base_query = base_query.join(Comment, Issue.issue_key == Comment.issue_key)
+        
+        # Apply search conditions
+        search_query = base_query.filter(or_(*search_conditions))
+        
+        # Add limit and execute
+        search_query = search_query.limit(limit)
+        
+        # Execute query
+        issues = search_query.all()
+        
+        # Format response for MCP
+        return MCPResponseFormatter.format_issues_list(issues, include_details=False)
+        
+    except SQLAlchemyError as e:
+        logger.error(f"Database error in MCP issue search: {e}")
+        return MCPResponseFormatter.format_error_response(
+            "database_error",
+            "Failed to search issues in database",
+            {"query": query, "fields": search_fields}
+        )
+    except Exception as e:
+        logger.error(f"Unexpected error in MCP issue search: {e}")
+        return MCPResponseFormatter.format_error_response(
+            "internal_error",
+            "An unexpected error occurred while searching issues"
+        )
+
+
 @mcp_router.get("/issues/search/by-comments")
 async def mcp_search_issues_by_comments(
     db: Session = Depends(get_db),
@@ -441,7 +527,7 @@ async def mcp_search_issues_by_comments(
             issue_data["recent_comments"] = [
                 {
                     "id": comment.id,
-                    "body": comment.body,
+                    "body": MCPResponseFormatter._parse_adf_content(comment.body),
                     "created_at": comment.created_at.isoformat(),
                     "updated_at": comment.updated_at.isoformat() if comment.updated_at else None,
                     "jira_comment_id": comment.jira_comment_id

@@ -141,7 +141,7 @@ class JiraDataParser:
                     body = comment_obj.get("body", "")
                     if isinstance(body, dict):
                         # Handle ADF (Atlassian Document Format) or other structured content
-                        body = str(body)  # Convert to string representation for now
+                        body = self.parse_adf_content(body)
                     
                     # Parse comment dates
                     created = None
@@ -223,4 +223,61 @@ class JiraDataParser:
                 return self.parse_iso_datetime(str(date_value))
         except Exception as e:
             logger.warning(f"Error parsing custom date field '{date_value}': {e}")
-            return None 
+            return None
+
+    def parse_adf_content(self, adf_data: Dict[str, Any]) -> str:
+        """Parse Atlassian Document Format (ADF) content into readable text."""
+        try:
+            if not isinstance(adf_data, dict):
+                return str(adf_data)
+            
+            # Handle the ADF structure you showed
+            if adf_data.get("type") == "doc" and "content" in adf_data:
+                return self._extract_text_from_adf_content(adf_data["content"])
+            
+            # Fallback for other ADF structures
+            return str(adf_data)
+            
+        except Exception as e:
+            logger.warning(f"Error parsing ADF content: {e}")
+            return str(adf_data)
+    
+    def _extract_text_from_adf_content(self, content_list: List[Dict[str, Any]]) -> str:
+        """Recursively extract text from ADF content structure."""
+        text_parts = []
+        
+        for item in content_list:
+            if not isinstance(item, dict):
+                continue
+                
+            content_type = item.get("type", "")
+            
+            if content_type == "bulletList":
+                # Handle bullet lists
+                if "content" in item:
+                    for list_item in item["content"]:
+                        if list_item.get("type") == "listItem" and "content" in list_item:
+                            item_text = self._extract_text_from_adf_content(list_item["content"])
+                            if item_text:
+                                text_parts.append(f"* {item_text}")
+            
+            elif content_type == "paragraph":
+                # Handle paragraphs
+                if "content" in item:
+                    paragraph_text = self._extract_text_from_adf_content(item["content"])
+                    if paragraph_text:
+                        text_parts.append(paragraph_text)
+            
+            elif content_type == "text":
+                # Extract actual text content
+                text_content = item.get("text", "")
+                if text_content:
+                    text_parts.append(text_content)
+            
+            elif "content" in item:
+                # Recursively process nested content
+                nested_text = self._extract_text_from_adf_content(item["content"])
+                if nested_text:
+                    text_parts.append(nested_text)
+        
+        return " ".join(text_parts).strip() 

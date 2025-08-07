@@ -6,7 +6,7 @@ including error handling, timeout management, and response formatting.
 """
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 import httpx
 from config import config
 
@@ -192,6 +192,22 @@ class WorkSupportClient:
         if limit:
             params["limit"] = limit
         return await self.get("/api/mcp/issues/search/by-comments", params=params)
+    
+    async def search_issues(
+        self,
+        query: str,
+        fields: Optional[List[str]] = None,
+        limit: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Search issues using database-level full-text search."""
+        params = {
+            "query": query
+        }
+        if fields:
+            params["fields"] = ",".join(fields)
+        if limit:
+            params["limit"] = limit
+        return await self.get("/api/mcp/issues/search", params=params)
     
     async def get_issue_types(self) -> Dict[str, Any]:
         """Get all issue types with their IDs."""
